@@ -2,6 +2,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import uuid
 import time
 import smtplib
@@ -22,11 +23,31 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, ses
 load_dotenv()
 
 app = Flask(__name__)
-# Assina o cookie de sessao. Em producao vira um segredo do Key Vault.
-app.secret_key = os.environ.get("SECRET_KEY", "dev-somente-local-troque-depois")
+
+# O App Service define WEBSITE_SITE_NAME; fora dele (maquina local, testes) o ambiente e de desenvolvimento.
+NO_AZURE = bool(os.environ.get("WEBSITE_SITE_NAME"))
+
+
+def _segredo_da_sessao():
+    """Assina o cookie de sessao. Em producao vem do Key Vault e e obrigatoria.
+
+    Sem SECRET_KEY no Azure o app nao sobe: uma chave conhecida deixaria qualquer pessoa forjar a sessao.
+    Localmente usa uma chave aleatoria por processo (as sessoes caem ao reiniciar, o que e aceitavel em dev).
+    """
+    segredo = os.environ.get("SECRET_KEY", "")
+    if segredo:
+        return segredo
+    if NO_AZURE:
+        raise RuntimeError("SECRET_KEY nao definida. Configure a referencia do Key Vault no App Service.")
+    return secrets.token_hex(32)
+
+
+app.secret_key = _segredo_da_sessao()
 
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# No Azure o site e so HTTPS; localmente (http://localhost) o cookie Secure nao seria enviado.
+app.config["SESSION_COOKIE_SECURE"] = NO_AZURE
 
 DB_NAME = "ncl-exam-db"
 
@@ -96,10 +117,9 @@ def get_users_container():
 
 
 # ===== Usuario de teste (tudo liberado no mapa; nada vai para o Cosmos) =====
-# Quem entra pelo /login com um destes nomes ganha o "modo teste". Lista configuravel por variavel de
-# ambiente (lida so via os.environ); vazia desliga o modo. Senha: se NCL_SENHA_TESTE estiver definida,
-# precisa bater; se nao, qualquer senha nao vazia serve (o modo teste nao le nem grava dados reais).
-USUARIOS_TESTE = {u.strip().lower() for u in os.environ.get("NCL_USUARIOS_TESTE", "teste").split(",") if u.strip()}
+# Quem entra pelo /login com um destes nomes ganha o "modo teste". Desligado por padrao: so existe se
+# NCL_USUARIOS_TESTE listar os nomes E NCL_SENHA_TESTE estiver definida (sem senha o login de teste e recusado).
+USUARIOS_TESTE = {u.strip().lower() for u in os.environ.get("NCL_USUARIOS_TESTE", "").split(",") if u.strip()}
 _LOCK_COSMETICOS_TESTE = RLock()
 _PERFIS_TESTE = {}   # perfis de teste em memoria do processo (somem ao reiniciar o servidor)
 
@@ -998,10 +1018,11 @@ def login():
         tentativas.append(agora)
         session.clear()
         return _despachar_confirmacao(conta)
-    if usuario in USUARIOS_TESTE and senha:
-        exigida = os.environ.get("NCL_SENHA_TESTE")
-        if exigida and not hmac.compare_digest(senha.encode(), exigida.encode()):
-            return _tela_login("Senha do usuário de teste incorreta.", 401)
+    if usuario in USUARIOS_TESTE:
+        exigida = os.environ.get("NCL_SENHA_TESTE", "")
+        # Falha fechada: sem senha configurada, ninguem entra no modo teste.
+        if not exigida or not hmac.compare_digest(senha.encode(), exigida.encode()):
+            return _tela_login("Usuário ou senha incorretos.", 401, usuario=usuario)
         session.clear()
         entrar_modo_teste(usuario)
         return redirect(url_for("mapa", vista="mundo"))

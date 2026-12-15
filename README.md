@@ -104,7 +104,7 @@ flask --app app run
 
 Open the local address printed by Flask. Gunicorn is for Linux deployment, not native Windows. Never expose Flask's development server publicly.
 
-**Security before testing:** set a strong, stable `SECRET_KEY`. The source has a development fallback and a special `teste` user; explicitly disable the special user with an empty `NCL_USUARIOS_TESTE` or protect it with `NCL_SENHA_TESTE`. Deleting the setting restores the default test username. `NCL_MODO_TESTE=0` alone does not disable it. Without SMTP configuration, confirmation links are written to logs rather than emailed; treat these logs as sensitive.
+**Security defaults (fail closed):** on Azure App Service (detected by `WEBSITE_SITE_NAME`) the app refuses to start without `SECRET_KEY`, and the session cookie is `Secure`. Locally, a missing `SECRET_KEY` gives a random per-process key, so sessions end when the server restarts. The special test user is **off by default**: it exists only when `NCL_USUARIOS_TESTE` lists the names **and** `NCL_SENHA_TESTE` is set; without that password, test logins are refused. `NCL_MODO_TESTE` only controls whether confirmation links are shown on screen. Without SMTP configuration, confirmation links are written to logs rather than emailed; treat these logs as sensitive.
 
 ## Deploy to Azure
 
